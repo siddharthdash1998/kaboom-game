@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Valentine's Adventure</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #1a1a1a;
+            font-family: 'Courier New', monospace;
+        }
+        canvas {
+            image-rendering: pixelated;
+            border: 4px solid #333;
+        }
+    </style>
+</head>
+<body>
+    <script type="module">
+        import kaboom from "https://unpkg.com/kaboom@3000.0.1/dist/kaboom.mjs";
+        
+        const k = kaboom({
+            width: 960,
+            height: 640,
+            background: [0, 0, 0]
+        });
+
+        // Set gravity for platforming
+        setGravity(2400);
+
+        // Load your background images
+        loadSprite("rooftop_bg", "backgrounds/rooftop.png");
+        loadSprite("divebar_bg", "backgrounds/divebar.png");
+        loadSprite("apartment_bg", "backgrounds/apartment.png");
+        loadSprite("subway_bg", "backgrounds/subway.png");
+        loadSprite("chicago_bg", "backgrounds/chicago.png");
+        loadSprite("special_bg", "backgrounds/special.png");
+        loadSprite("beach_bg", "backgrounds/beach.png");
+
+        // Load Kenney character sprites - Female Adventurer (player)
+        loadSprite("player_idle", "Female adventurer/PNG/Poses/character_femaleAdventurer_idle.png");
+        loadSprite("player_jump", "Female adventurer/PNG/Poses/character_femaleAdventurer_jump.png");
+        loadSprite("player_cheer", "Female adventurer/PNG/Poses/character_femaleAdventurer_cheer1.png");
+        
+        // Load walking animation frames
+        loadSprite("player_walk0", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk0.png");
+        loadSprite("player_walk1", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk1.png");
+        loadSprite("player_walk2", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk2.png");
+        loadSprite("player_walk3", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk3.png");
+        loadSprite("player_walk4", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk4.png");
+        loadSprite("player_walk5", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk5.png");
+        loadSprite("player_walk6", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk6.png");
+        loadSprite("player_walk7", "Female adventurer/PNG/Poses/character_femaleAdventurer_walk7.png");
+        
+        // Load Kenney character sprites - Male Adventurer (NPC)
+        loadSprite("npc_idle", "Male adventurer/PNG/Poses/character_maleAdventurer_idle.png");
+        loadSprite("npc_talk", "Male adventurer/PNG/Poses/character_maleAdventurer_talk.png");
+        loadSprite("npc_cheer", "Male adventurer/PNG/Poses/character_maleAdventurer_cheer1.png");
+
+        // Load arrow sprites
+        loadSprite("arrow_right", "arrows/arrow_right.png");
+        loadSprite("arrow_left", "arrows/arrow_left.png");
+
+        // Load platform sprites from Kaboom's CDN
+        loadSprite("grass", "https://kaboomjs.com/sprites/grass.png");
+        loadSprite("steel", "https://kaboomjs.com/sprites/steel.png");
+        loadSprite("bag", "https://kaboomjs.com/sprites/bag.png");
+        
+        // Load burger sprite
+        loadSprite("burger", "items/burger.png");
+        
+        // Load celebration PNG
+        loadSprite("heart", "celebration/heart.png");
+
+        // Confetti constants
+        const DEF_COUNT = 80;
+        const DEF_GRAVITY = 800;
+        const DEF_AIR_DRAG = 0.9;
+        const DEF_VELOCITY = [1000, 4000];
+        const DEF_ANGULAR_VELOCITY = [-200, 200];
+        const DEF_FADE = 0.3;
+        const DEF_SPREAD = 60;
+        const DEF_SPIN = [2, 8];
+        const DEF_SATURATION = 0.7;
+        const DEF_LIGHTNESS = 0.6;
+
+        function addConfetti(opt = {}) {
+            const sample = (s) => typeof s === "function" ? s() : s;
+            for (let i = 0; i < (opt.count ?? DEF_COUNT); i++) {
+                const p = add([
+                    pos(sample(opt.pos ?? vec2(0, 0))),
+                    choose([
+                        rect(rand(5, 20), rand(5, 20)),
+                        circle(rand(3, 10)),
+                    ]),
+                    color(sample(opt.color ?? hsl2rgb(rand(0, 1), DEF_SATURATION, DEF_LIGHTNESS))),
+                    opacity(1),
+                    lifespan(4),
+                    scale(1),
+                    anchor("center"),
+                    rotate(rand(0, 360)),
+                    z(150)
+                ]);
+                const spin = rand(DEF_SPIN[0], DEF_SPIN[1]);
+                const gravity = opt.gravity ?? DEF_GRAVITY;
+                const airDrag = opt.airDrag ?? DEF_AIR_DRAG;
+                const heading = sample(opt.heading ?? 0) - 90;
+                const spread = opt.spread ?? DEF_SPREAD;
+                const head = heading + rand(-spread / 2, spread / 2);
+                const fade = opt.fade ?? DEF_FADE;
+                const vel = sample(opt.velocity ?? rand(DEF_VELOCITY[0], DEF_VELOCITY[1]));
+                let velX = Math.cos(deg2rad(head)) * vel;
+                let velY = Math.sin(deg2rad(head)) * vel;
+                const velA = sample(opt.angularVelocity ?? rand(DEF_ANGULAR_VELOCITY[0], DEF_ANGULAR_VELOCITY[1]));
+                p.onUpdate(() => {
+                    velY += gravity * dt();
+                    p.pos.x += velX * dt();
+                    p.pos.y += velY * dt();
+                    p.angle += velA * dt();
+                    p.opacity -= fade * dt();
+                    velX *= airDrag;
+                    velY *= airDrag;
+                    p.scale.x = wave(-1, 1, time() * spin);
+                });
+            }
+        }
+
+        // Track completed rooms
+        let completedRooms = new Set();
+
+        // Room data with previous links
+        const rooms = {
+            rooftop: {
+                name: "BOSTON",
+                bg: "rooftop_bg",
+                bgColor: [25, 60, 80],
+                bgScale: 0.95,  // 1024x683
+                dialogue: "You find it crazy how much I love Boston, but it's where we met and that will always be special to me.",
+                next: "divebar",
+                prev: null,
+                isPlatformer: false
+            },
+            divebar: {
+                name: "AVENUE BAR",
+                bg: "divebar_bg",
+                bgColor: [40, 30, 20],
+                bgScale: 0.7,  // 800x449
+                dialogue: "Food only ever tastes good when we're together. Don't forget the Creme De La Crème on your way out.",
+                next: "apartment",
+                prev: "rooftop",
+                isPlatformer: true,
+                level: [
+                    "                ",
+                    "                ",
+                    "                ",
+                    "                ",
+                    "                ",
+                    "             N  ",
+                    "                ",
+                    "       --   --- ",
+                    "   ==           ",
+                    "P          $ $  ",
+                    "================",
+                ]
+            },
+            apartment: {
+                name: "1127 Commonwealth Ave",
+                bg: "apartment_bg",
+                bgColor: [70, 50, 35],
+                bgScale: 1.45,  // 800x449
+                dialogue: "Here's to more cuddles, movie nights, and lazy Sundays.",
+                next: "subway",
+                prev: "divebar",
+                isPlatformer: false
+            },
+           subway: {
+                name: "New York City",
+                bg: "subway_bg",
+                bgColor: [60, 60, 70],
+                bgScale: 1.3,  // 736x736 (square)
+                dialogue: "Here's to more adventures together",
+                next: "chicago",
+                prev: "apartment",
+                isPlatformer: false
+            },
+            chicago: {
+                name: "Lakefront, Chicago",
+                bg: "chicago_bg",
+                bgColor: [30, 50, 90],
+                bgScale: 0.76,  // 2184x1412
+                dialogue: "Here's to a successful career and all the new experiences we'll have together in the future.",
+                next: "special",
+                prev: "subway",
+                isPlatformer: false
+            },
+            special: {
+                name: "A SPECIAL PLACE",
+                bg: "special_bg",
+                bgColor: [150, 80, 100],
+                bgScale: 1.3,  // 740x514
+                dialogue: "Will you be my Valentine? <3",
+                next: "beach",
+                prev: "chicago",
+                isPlatformer: false
+            },
+            beach: {
+                name: "Puerto Rico",
+                bg: "beach_bg",
+                bgColor: [194, 178, 128],
+                bgScale: 0.65,  // 1500x1126
+                dialogue: "Here's to planning Puerto Rico and all the future trips we'll take together. I love you so much!",
+                next: null,
+                prev: "special",
+                isPlatformer: false
+            }
+        };
+
+        // Level configuration for platformer rooms
+        const levelConf = {
+            tileWidth: 64,
+            tileHeight: 64,
+            tiles: {
+                "=": () => [
+                    sprite("grass"),
+                    area(),
+                    body({ isStatic: true }),
+                    anchor("bot"),
+                    "platform",
+                ],
+                "-": () => [
+                    sprite("steel"),
+                    area(),
+                    body({ isStatic: true }),
+                    anchor("bot"),
+                    "platform",
+                ],
+                "0": () => [
+                    sprite("bag"),
+                    area(),
+                    body({ isStatic: true }),
+                    anchor("bot"),
+                ],
+                "$": () => [
+                    sprite("burger"),
+                    area(),
+                    pos(0, -9),
+                    scale(0.2),
+                    anchor("bot"),
+                    "burger",
+                ],
+                "P": () => [
+                    pos(0, 0),
+                    rect(1, 1),
+                    opacity(0),
+                    anchor("bot"),
+                    "playerSpawn",
+                ],
+                "N": () => [
+                    pos(0, 0),
+                    rect(1, 1),
+                    opacity(0),
+                    anchor("bot"),
+                    "npcSpawn",
+                ],
+            },
+        };
+
+        // Game scene
+        scene("game", (roomKey) => {
+            const room = rooms[roomKey];
+            let hasSpokenToNPC = false;
+            let showingDialog = false;
+            let noClickCount = 0;
+            let celebrationActive = false;
+            
+            // Walking state variables
+            let isWalking = false;
+            let walkFrame = 0;
+            let walkTimer = 0;
+            
+            // Transition cooldown to prevent immediate re-triggering
+            let sceneJustLoaded = true;
+            wait(0.5, () => {
+                sceneJustLoaded = false;
+            });
+
+            // Add background with fallback color
+            add([
+                rect(width(), height()),
+                pos(0, 0),
+                color(room.bgColor[0], room.bgColor[1], room.bgColor[2]),
+                z(-10)
+            ]);
+
+            // Try to add background image
+            try {
+                add([
+                    sprite(room.bg),
+                    pos(0, 0),
+                    z(-9),
+                    scale(room.bgScale || 1)
+                ]);
+            } catch (e) {
+                console.log("Background image not loaded:", room.bg);
+            }
+
+            // Dark overlay to dim background and make characters pop
+            add([
+                rect(width(), height()),
+                pos(0, 0),
+                color(0, 0, 0),
+                opacity(0.25),  // 25% dark overlay - adjust if needed
+                z(-8)
+            ]);
+
+            // Location banner
+            const banner = add([
+                text(room.name || "LOADING", { size: 32 }),
+                pos(width() / 2, 50),
+                anchor("center"),
+                color(255, 255, 255),
+                opacity(1),
+                z(100)
+            ]);
+
+            // Fade out banner after 2 seconds
+            wait(2, () => {
+                tween(
+                    banner.opacity,
+                    0,
+                    0.5,
+                    (val) => banner.opacity = val,
+                    easings.linear
+                );
+            });
+
+            let player, npc;
+            let playerStartPos = vec2(100, height() - 120);
+            
+            // Setup based on room type
+            if (room.isPlatformer) {
+                // Create level from layout
+                const level = addLevel(room.level, levelConf);
+                
+                // Find spawn points
+                const playerSpawns = get("playerSpawn");
+                
+                if (playerSpawns.length > 0) {
+                    playerStartPos = playerSpawns[0].pos;
+                    destroyAll("playerSpawn");
+                }
+                
+                // Player for platformer
+                player = add([
+                    sprite("player_idle"),
+                    pos(playerStartPos),
+                    area(),
+                    body(),
+                    scale(1),
+                    anchor("bot"),
+                    "player"
+                ]);
+                
+                // NPC for divebar - manually positioned on steel platform
+                npc = add([
+                    sprite("npc_idle"),
+                    pos(12 * 64, 6 * 64),
+                    area(),
+                    scale(1),
+                    anchor("bot"),
+                    "npc"
+                ]);
+                
+                // Burger collection
+                player.onCollide("burger", (b) => {
+                    destroy(b);
+                });
+                
+                // Clean up any spawn markers
+                destroyAll("npcSpawn");
+                
+                // Add invisible walls at edges to prevent walking off
+                add([
+                    rect(10, height()),
+                    pos(-10, 0),
+                    area(),
+                    body({ isStatic: true }),
+                    opacity(0),
+                    "wall"
+                ]);
+                
+                add([
+                    rect(10, height()),
+                    pos(width(), 0),
+                    area(),
+                    body({ isStatic: true }),
+                    opacity(0),
+                    "wall"
+                ]);
+            } else {
+                // Non-platformer setup (original ground)
+                add([
+                    rect(width(), 60),
+                    pos(0, height() - 60),
+                    area(),
+                    body({ isStatic: true }),
+                    color(40, 40, 40),
+                    "ground"
+                ]);
+                
+                player = add([
+                    sprite("player_idle"),
+                    pos(100, height() - 120),
+                    area(),
+                    body(),
+                    scale(1.2),
+                    anchor("center"),
+                    "player"
+                ]);
+                
+                npc = add([
+                    sprite("npc_idle"),
+                    pos(width() / 2, height() - 120),
+                    area(),
+                    scale(1.2),
+                    anchor("center"),
+                    "npc"
+                ]);
+                
+                // Add invisible walls at edges for non-platformer scenes too
+                add([
+                    rect(10, height()),
+                    pos(-10, 0),
+                    area(),
+                    body({ isStatic: true }),
+                    opacity(0),
+                    "wall"
+                ]);
+                
+                add([
+                    rect(10, height()),
+                    pos(width(), 0),
+                    area(),
+                    body({ isStatic: true }),
+                    opacity(0),
+                    "wall"
+                ]);
+            }
+
+            // Dialog box
+            const dialogBox = add([
+                rect(width() - 120, 160),
+                pos(60, 100),
+                color(20, 20, 20),
+                outline(4, rgb(255, 255, 255)),
+                opacity(0),
+                z(99)
+            ]);
+
+            const dialogTextObj = add([
+                text(" ", { size: 20, width: width() - 180 }),
+                pos(80, 120),
+                color(255, 255, 255),
+                opacity(0),
+                z(100),
+                {
+                    update() {
+                        if (!this.text || this.text.trim() === "") {
+                            this.text = " ";
+                        }
+                    }
+                }
+            ]);
+
+            const dialogPrompt = add([
+                text("Press E to continue →", { size: 16 }),
+                pos(width() - 250, 230),
+                color(200, 200, 200),
+                opacity(0),
+                z(100),
+                {
+                    update() {
+                        if (!this.text || this.text === "") {
+                            this.text = "Press E to continue →";
+                        }
+                    }
+                }
+            ]);
+
+            // Yes/No buttons for special room
+            const yesButton = add([
+                rect(120, 50),
+                pos(width() / 2 - 150, 200),
+                color(100, 200, 100),
+                outline(3, rgb(255, 255, 255)),
+                anchor("center"),
+                area(),
+                opacity(0),
+                z(100),
+                "yesButton"
+            ]);
+
+            const yesText = add([
+                text("YES! <3", { size: 20 }),
+                pos(width() / 2 - 150, 200),
+                anchor("center"),
+                color(255, 255, 255),
+                opacity(0),
+                z(101),
+                {
+                    update() {
+                        if (!this.text || this.text === "") {
+                            this.text = "YES! <3";
+                        }
+                    }
+                }
+            ]);
+
+            const noButton = add([
+                rect(120, 50),
+                pos(width() / 2 + 150, 200),
+                color(200, 100, 100),
+                outline(3, rgb(255, 255, 255)),
+                anchor("center"),
+                area(),
+                opacity(0),
+                z(100),
+                "noButton"
+            ]);
+
+            const noText = add([
+                text("No", { size: 20 }),
+                pos(width() / 2 + 150, 200),
+                anchor("center"),
+                color(255, 255, 255),
+                opacity(0),
+                z(101),
+                {
+                    update() {
+                        if (!this.text || this.text === "") {
+                            this.text = "No";
+                        }
+                    }
+                }
+            ]);
+
+            const areYouSureText = add([
+                text("Are you sure?", { size: 18 }),
+                pos(width() / 2, 150),
+                anchor("center"),
+                color(255, 200, 200),
+                opacity(0),
+                z(101)
+            ]);
+
+            // Dialog functions
+            function showDialog(txt) {
+                showingDialog = true;
+                dialogBox.opacity = 0.95;
+                dialogTextObj.text = txt || " ";
+                dialogTextObj.opacity = 1;
+                
+                if (roomKey === "special") {
+                    yesButton.opacity = 1;
+                    yesText.opacity = 1;
+                    
+                    if (noClickCount === 1) {
+                        areYouSureText.opacity = 1;
+                    } else {
+                        areYouSureText.opacity = 0;
+                    }
+                    
+                    if (noClickCount < 3) {
+                        noButton.opacity = 1;
+                        noText.opacity = 1;
+                    } else {
+                        noButton.opacity = 0;
+                        noText.opacity = 0;
+                    }
+                } else {
+                    dialogPrompt.opacity = 1;
+                }
+            }
+
+            function hideDialog() {
+                showingDialog = false;
+                dialogBox.opacity = 0;
+                dialogTextObj.text = " ";
+                dialogTextObj.opacity = 0;
+                dialogPrompt.opacity = 0;
+                yesButton.opacity = 0;
+                yesText.opacity = 0;
+                noButton.opacity = 0;
+                noText.opacity = 0;
+                areYouSureText.opacity = 0;
+            }
+
+            function startCelebration() {
+                celebrationActive = true;
+                hideDialog();
+                
+                player.use(sprite("player_cheer"));
+                npc.use(sprite("npc_cheer"));
+                
+                for (let i = 0; i < 3; i++) {
+                    wait(i * 0.5, () => {
+                        tween(player.scale.y, 1.4, 0.15, (v) => player.scale.y = v, easings.easeOutQuad)
+                            .then(() => tween(player.scale.y, 1.2, 0.15, (v) => player.scale.y = v, easings.easeInQuad));
+                        
+                        tween(npc.scale.y, 1.4, 0.15, (v) => npc.scale.y = v, easings.easeOutQuad)
+                            .then(() => tween(npc.scale.y, 1.2, 0.15, (v) => npc.scale.y = v, easings.easeInQuad));
+                    });
+                }
+                
+                addConfetti({ 
+                    pos: vec2(width() / 4, height() / 2),
+                    count: 60
+                });
+                addConfetti({ 
+                    pos: vec2(3 * width() / 4, height() / 2),
+                    count: 60
+                });
+                wait(0.3, () => {
+                    addConfetti({ 
+                        pos: vec2(width() / 2, height() / 3),
+                        count: 80
+                    });
+                });
+                
+                for (let i = 0; i < 15; i++) {
+                    wait(i * 0.2, () => {
+                        try {
+                            const heart = add([
+                                sprite("heart"),
+                                pos(rand(100, width() - 100), height() + 50),
+                                scale(0.15),
+                                anchor("center"),
+                                z(150),
+                                opacity(0.8),
+                                "celebration"
+                            ]);
+                            
+                            tween(heart.pos.y, -100, 3, (val) => heart.pos.y = val, easings.easeOutQuad)
+                                .then(() => destroy(heart));
+                            
+                            wait(2, () => {
+                                tween(heart.opacity, 0, 1, (val) => heart.opacity = val, easings.linear);
+                            });
+                        } catch (e) {
+                            const heart = add([
+                                circle(20),
+                                pos(rand(100, width() - 100), height() + 50),
+                                color(255, 100, 150),
+                                anchor("center"),
+                                z(150),
+                                opacity(0.8),
+                                "celebration"
+                            ]);
+                            
+                            tween(heart.pos.y, -100, 3, (val) => heart.pos.y = val, easings.easeOutQuad)
+                                .then(() => destroy(heart));
+                            
+                            wait(2, () => {
+                                tween(heart.opacity, 0, 1, (val) => heart.opacity = val, easings.linear);
+                            });
+                        }
+                    });
+                }
+                
+                wait(3, () => {
+                    celebrationActive = false;
+                    hasSpokenToNPC = true;
+                    completedRooms.add(roomKey);
+                    player.use(sprite("player_idle"));
+                    npc.use(sprite("npc_idle"));
+                    console.log("Celebration ended, control restored");
+                });
+            }
+
+            // Instructions
+            const instructionText = room.isPlatformer 
+                ? "Arrow keys to move, SPACE to jump, E to interact"
+                : "Arrow keys to move, E to interact";
+            
+            const instructions = add([
+                text(instructionText || " ", { size: 18 }),
+                pos(width() / 2, 25),
+                anchor("center"),
+                color(255, 255, 255),
+                opacity(0.8)
+            ]);
+
+            // Movement constants
+            const SPEED = 400;
+            const JUMP_FORCE = 900;
+            const WALK_ANIM_SPEED = 0.1;
+
+            // Movement with animation
+            onKeyDown("left", () => {
+                if (!showingDialog && !celebrationActive) {
+                    player.move(-SPEED, 0);
+                    player.flipX = true;
+                    isWalking = true;
+                }
+            });
+
+            onKeyDown("right", () => {
+                if (!showingDialog && !celebrationActive) {
+                    player.move(SPEED, 0);
+                    player.flipX = false;
+                    isWalking = true;
+                }
+            });
+
+            onKeyRelease("left", () => {
+                isWalking = false;
+            });
+
+            onKeyRelease("right", () => {
+                isWalking = false;
+            });
+
+            onKeyPress("up", () => {
+                if (!showingDialog && !celebrationActive && player.isGrounded()) {
+                    player.jump(JUMP_FORCE);
+                }
+            });
+
+            onKeyPress("space", () => {
+                if (!showingDialog && !celebrationActive && player.isGrounded()) {
+                    player.jump(JUMP_FORCE);
+                }
+            });
+
+            // Interaction
+            onKeyPress("e", () => {
+                if (showingDialog && roomKey !== "special") {
+                    hideDialog();
+                    npc.use(sprite("npc_idle"));
+                } else if (!showingDialog) {
+                    const dist = player.pos.dist(npc.pos);
+                    if (dist < 150) {
+                        hasSpokenToNPC = roomKey !== "special";
+                        if (roomKey !== "special") {
+                            completedRooms.add(roomKey);
+                        }
+                        npc.use(sprite("npc_talk"));
+                        showDialog(room.dialogue);
+                    }
+                }
+            });
+
+            // Yes button click
+            yesButton.onClick(() => {
+                if (showingDialog && roomKey === "special") {
+                    startCelebration();
+                }
+            });
+
+            // No button click
+            noButton.onClick(() => {
+                if (showingDialog && roomKey === "special") {
+                    noClickCount++;
+                    
+                    if (noClickCount === 1) {
+                        hideDialog();
+                        wait(0.5, () => {
+                            npc.use(sprite("npc_talk"));
+                            showDialog(room.dialogue);
+                        });
+                    } else if (noClickCount === 2) {
+                        hideDialog();
+                        
+                        tween(noButton.pos, vec2(width() - 80, height() - 80), 0.3, (p) => noButton.pos = p, easings.easeOutQuad);
+                        tween(noText.pos, vec2(width() - 80, height() - 80), 0.3, (p) => noText.pos = p, easings.easeOutQuad);
+                        
+                        noButton.width = 60;
+                        noButton.height = 25;
+                        noText.scale = vec2(0.6, 0.6);
+                        
+                        wait(0.5, () => {
+                            npc.use(sprite("npc_talk"));
+                            showDialog(room.dialogue);
+                        });
+                    }
+                }
+            });
+
+            // Right arrow (next room) - position at right edge
+            let rightArrowObj = null;
+            if (room.next) {
+                let arrowPos = vec2(width() - 50, height() - 100);
+                
+                try {
+                    rightArrowObj = add([
+                        sprite("arrow_right"),
+                        pos(arrowPos),
+                        scale(0.08),
+                        anchor("center"),
+                        z(50),
+                        "rightArrow"
+                    ]);
+                } catch (e) {
+                    rightArrowObj = add([
+                        rect(40, 30),
+                        pos(arrowPos),
+                        color(220, 20, 60),
+                        anchor("center"),
+                        z(50),
+                        "rightArrow"
+                    ]);
+                }
+            }
+
+            // Left arrow (previous room) - position at left edge
+            let leftArrowObj = null;
+            if (room.prev && completedRooms.has(room.prev)) {
+                let arrowPos = vec2(50, height() - 100);
+                
+                try {
+                    leftArrowObj = add([
+                        sprite("arrow_left"),
+                        pos(arrowPos),
+                        scale(0.08),
+                        anchor("center"),
+                        z(50),
+                        "leftArrow"
+                    ]);
+                } catch (e) {
+                    leftArrowObj = add([
+                        rect(40, 30),
+                        pos(arrowPos),
+                        color(220, 20, 60),
+                        anchor("center"),
+                        z(50),
+                        "leftArrow"
+                    ]);
+                }
+            }
+
+            // Update loop
+            let currentSprite = "player_idle";
+            let warningTimer = 0;
+            let lastWarningShown = false;
+            let transitionCooldown = 0;
+            const WARNING_COOLDOWN = 3.0;
+            const FALL_DEATH = height() + 100;
+            
+            onUpdate(() => {
+                if (transitionCooldown > 0) {
+                    transitionCooldown -= dt();
+                }
+
+                if (room.isPlatformer && player.pos.y > FALL_DEATH) {
+                    player.pos = playerStartPos.clone();
+                    player.vel = vec2(0, 0);
+                }
+
+                if (isWalking) {
+                    walkTimer += dt();
+                    if (walkTimer >= WALK_ANIM_SPEED) {
+                        walkTimer = 0;
+                        walkFrame = (walkFrame + 1) % 8;
+                        const newSprite = "player_walk" + walkFrame;
+                        
+                        if (currentSprite !== newSprite) {
+                            currentSprite = newSprite;
+                            player.unuse("sprite");
+                            player.use(sprite(newSprite));
+                        }
+                    }
+                } else {
+                    if (currentSprite !== "player_idle") {
+                        currentSprite = "player_idle";
+                        player.unuse("sprite");
+                        player.use(sprite("player_idle"));
+                    }
+                    walkFrame = 0;
+                    walkTimer = 0;
+                }
+
+                if (!sceneJustLoaded && transitionCooldown <= 0) {
+                    if (room.next && player.pos.x > width() - 100) {
+                        if (hasSpokenToNPC || completedRooms.has(roomKey)) {
+                            transitionCooldown = 1.0;
+                            go("game", room.next);
+                        }
+                    }
+
+                    if (room.prev && completedRooms.has(room.prev) && player.pos.x < 100) {
+                        transitionCooldown = 1.0;
+                        go("game", room.prev);
+                    }
+                }
+                
+                const nearRightEdge = player.pos.x > width() - 150;
+                const needsToTalk = !hasSpokenToNPC && !completedRooms.has(roomKey);
+                
+                if (room.next && nearRightEdge && needsToTalk) {
+                    if (!lastWarningShown) {
+                        showDialog("Talk to the person first!");
+                        lastWarningShown = true;
+                        warningTimer = 0;
+                    } else {
+                        warningTimer += dt();
+                        if (warningTimer >= WARNING_COOLDOWN && !showingDialog) {
+                            showDialog("Talk to the person first!");
+                            warningTimer = 0;
+                        }
+                    }
+                } else {
+                    lastWarningShown = false;
+                    warningTimer = 0;
+                }
+            });
+
+            // Restart
+            onKeyPress("escape", () => {
+                go("game", "rooftop");
+            });
+        });
+
+        // Start game
+        go("game", "rooftop");
+    </script>
+</body>
+</html>
